@@ -1,0 +1,76 @@
+name: Build BlaBla
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      # The shared key that signed 0.3 lives in repo secrets, never in the repo. Without it the APK is signed
+      # with a throwaway debug key, which will not install over the BlaBla already on the phone.
+      - name: Shared signing key
+        id: key
+        env:
+          KEYSTORE_B64: ${{ secrets.BLABLA_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/blabla.jks"
+            echo "BLABLA_KEYSTORE=$RUNNER_TEMP/blabla.jks" >> "$GITHUB_ENV"
+            echo "shared=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No BLABLA_KEYSTORE_B64 secret: building with the debug key, nothing will be published."
+            echo "shared=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Tests
+        env:
+          BLABLA_KEYSTORE_PASSWORD: ${{ secrets.BLABLA_KEYSTORE_PASSWORD }}
+        run: ./gradlew --no-daemon testDebugUnitTest --stacktrace
+
+      - name: Build the APK
+        env:
+          BLABLA_KEYSTORE_PASSWORD: ${{ secrets.BLABLA_KEYSTORE_PASSWORD }}
+        run: |
+          ./gradlew --no-daemon assembleDebug --stacktrace
+          cp app/build/outputs/apk/debug/app-debug.apk BlaBla.apk
+          ls -la BlaBla.apk
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: blabla-build-${{ github.run_number }}
+          path: |
+            BlaBla.apk
+            app/build/reports/tests/
+          if-no-files-found: ignore
+
+      # Only main, and only when signed with the shared key, replaces the "latest" download.
+      - name: Publish to the latest release
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && steps.key.outputs.shared == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest BlaBla.apk --title "BlaBla build ${{ github.run_number }}" \
+            --notes "Build ${{ github.run_number }} from ${GITHUB_SHA::7}. Installs over BlaBla 0.3."
