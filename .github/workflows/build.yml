@@ -65,12 +65,12 @@ jobs:
             app/build/reports/tests/
           if-no-files-found: ignore
 
-      # Only main, and only when signed with the shared key, replaces the "latest" download.
+      # Only main replaces the "latest" download. Without the shared key it is debug-signed: uninstall BlaBla first.
       - name: Publish to the latest release
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && steps.key.outputs.shared == 'true'
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete latest --yes --cleanup-tag || true
           gh release create latest BlaBla.apk --title "BlaBla build ${{ github.run_number }}" \
-            --notes "Build ${{ github.run_number }} from ${GITHUB_SHA::7}. Installs over BlaBla 0.3."
+            --notes "Build ${{ github.run_number }} from ${GITHUB_SHA::7}."
